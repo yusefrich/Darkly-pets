@@ -41,6 +41,7 @@
 #include <KPluginFactory>
 #include <KSharedConfig>
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextStream>
@@ -132,6 +133,7 @@ inline CompositeShadowParams lookupShadowParams(int size)
     }
 }
 }
+
 
 namespace Darkly
 {
@@ -393,6 +395,7 @@ bool Decoration::init()
 {
     auto c = window();
 
+    initPet();
     // active state change animation
     // It is important start and end value are of the same type, hence 0.0 and not just 0
     m_animation->setStartValue(0.0);
@@ -634,6 +637,18 @@ void Decoration::updateBlur()
 //________________________________________________________________
 bool Decoration::event(QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick
+        || event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            const bool release = event->type() == QEvent::MouseButtonRelease;
+            if (release ? m_petPressed : (!petOutside() && clickPet(mouse->position()))) {
+                m_petPressed = !release;
+                mouse->accept();
+                return true;
+            }
+        }
+    }
     // Said by the KWin effect while it gets ready to paint, and other effects are not to be
     // told of another region right then
     if (event->type() == QEvent::DynamicPropertyChange && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "darklyBordersBlurred") {
@@ -1376,7 +1391,7 @@ if (m_internalSettings->floatingTitlebar()){
     // draw caption
     painter->setFont(s->font());
     painter->setPen(fontColor());
-    const auto cR = captionRect();
+    const auto cR = paintPetAndGetCaptionRect(painter);
 
     // Move caption up by 2 pixels
     QRectF captionRectMoved = cR.first;
@@ -1394,7 +1409,7 @@ if (m_internalSettings->floatingTitlebar()){
     // draw caption
     painter->setFont(s->font());
     painter->setPen(fontColor());
-    const auto cR = captionRect();
+    const auto cR = paintPetAndGetCaptionRect(painter);
     const QString caption = painter->fontMetrics().elidedText(c->caption(), Qt::ElideMiddle, cR.first.width());
     painter->drawText(cR.first, cR.second | Qt::TextSingleLine, caption);
 
@@ -1430,7 +1445,7 @@ int Decoration::captionHeight() const
 }
 
 //________________________________________________________________
-QPair<QRectF, Qt::Alignment> Decoration::captionRect() const
+QPair<QRectF, Qt::Alignment> Decoration::paintPetAndGetCaptionRect(QPainter *painter)
 {
     if (hideTitleBar())
         return qMakePair(QRect(), Qt::AlignCenter);
@@ -1440,11 +1455,27 @@ QPair<QRectF, Qt::Alignment> Decoration::captionRect() const
                                                                                        : m_leftButtons->geometry().x() + m_leftButtons->geometry().width()
                                                             + Metrics::TitleBar_SideMargin * settings()->smallSpacing(), window()->scale());
 
-        const qreal rightOffset = KDecoration3::snapToPixelGrid(m_rightButtons->buttons().isEmpty() ? Metrics::TitleBar_SideMargin * settings()->smallSpacing()
+        qreal rightOffset = KDecoration3::snapToPixelGrid(m_rightButtons->buttons().isEmpty() ? Metrics::TitleBar_SideMargin * settings()->smallSpacing()
                                                                                          : size().width() - m_rightButtons->geometry().x()
                                                              + Metrics::TitleBar_SideMargin * settings()->smallSpacing(), window()->scale());
 
         const qreal yOffset = KDecoration3::snapToPixelGrid(settings()->smallSpacing() * Metrics::TitleBar_TopMargin, window()->scale());
+        const QImage &pet = petImage();
+        if (!petOutside())
+            m_petRect = {};
+        const qreal h = captionHeight();
+        const qreal gap = settings()->smallSpacing();
+        if (!petOutside() && !pet.isNull() && h > 0 && size().width() - leftOffset - rightOffset >= 5 * h + gap) {
+            const QSizeF extent = QSizeF(pet.size()).scaled(2 * h, h, Qt::KeepAspectRatio);
+            const QRectF target(size().width() - rightOffset - extent.width(),
+                                yOffset + h - extent.height(), extent.width(), extent.height());
+            painter->save();
+            painter->setRenderHint(QPainter::SmoothPixmapTransform);
+            m_petRect = petFrame(target);
+            painter->drawImage(m_petRect, pet);
+            painter->restore();
+            rightOffset += extent.width() + gap;
+        }
         const QRectF maxRect(leftOffset, yOffset, size().width() - leftOffset - rightOffset, captionHeight());
 
         switch (m_internalSettings->titleAlignment()) {
@@ -1511,14 +1542,14 @@ void Decoration::createShadow()
             auto entry = *it;
             g_shadows.erase(it);
             g_shadows.push_back(entry);
-            setShadow(entry.second);
+            applyPetShadow(entry.second);
             return;
         }
     }
 
     const CompositeShadowParams params = lookupShadowParams(key.size);
     if (params.isNone()) {
-        setShadow(std::shared_ptr<KDecoration3::DecorationShadow>());
+        applyPetShadow(std::shared_ptr<KDecoration3::DecorationShadow>());
         return;
     }
 
@@ -1598,7 +1629,7 @@ void Decoration::createShadow()
         g_shadows.erase(g_shadows.begin());
     }
     g_shadows.emplace_back(key, shadow);
-    setShadow(shadow);
+    applyPetShadow(shadow);
 }
 
 QMarginsF Decoration::bordersFor(qreal scale) const

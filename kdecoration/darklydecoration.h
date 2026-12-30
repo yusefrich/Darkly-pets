@@ -132,8 +132,19 @@ private Q_SLOTS:
     void updateScale();
 
 private:
+    friend class PetInput;
+    void initPet();
+    void applyPetShadow(const std::shared_ptr<KDecoration3::DecorationShadow> &base);
+    bool petOutside() const;
+    bool clickPet(const QPointF &point);
+    QRectF petFrame(QRectF target) const;
+    static const QImage &petImage();
+    QRectF m_petRect;
+    QVariantAnimation *m_hop = nullptr;
+    std::shared_ptr<class PetInput> m_petInput;
+    bool m_petPressed = false;
     //* return the rect in which caption will be drawn
-    QPair<QRectF, Qt::Alignment> captionRect() const;
+    QPair<QRectF, Qt::Alignment> paintPetAndGetCaptionRect(QPainter *painter);
 
     void createButtons();
     void calculateWindowAndTitleBarShapes(const bool windowShapeOnly = false);
